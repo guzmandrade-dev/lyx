@@ -3543,6 +3543,13 @@ void BufferView::insertLyXFile(FileName const & fname, bool const ignorelang)
 		if (ignorelang)
 			// set main language of imported file to context language
 			buf.changeLanguage(buf.language(), d->cursor_.getFont().language());
+		// Open an undo group so that the whole insertion can be undone
+		// in a single step. This is required when the command does not
+		// originate from the GUI (e.g. via the LyX server pipe), since
+		// GuiApplication::dispatch() only opens an undo group for
+		// GUI-originated commands, and recordUndo() asserts otherwise.
+		// Nesting is fine: Undo supports nested groups.
+		UndoGroupHelper ugh(d->cursor_);
 		buffer_.undo().recordUndo(d->cursor_);
 		cap::replaceSelection(d->cursor_);
 		cap::pasteParagraphList(d->cursor_, pars,
