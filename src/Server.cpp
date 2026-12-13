@@ -340,11 +340,28 @@ bool LyXComm::pipeServer()
 			// overlapped write operation or monitor its progress.
 
 			if (pipe_[i].pending_io) {
-				success = WriteFile(pipe_[i].handle,
-						pipe_[i].iobuf.c_str(),
-						pipe_[i].iobuf.length(),
-						&status,
-						&pipe_[i].overlap);
+				// Never issue a zero-length overlapped write:
+				// since the 2026-10-17 Windows updates (KB5127690
+				// et al., Insider build 26220) a zero-length
+				// WriteFile returns FALSE with ERROR_IO_PENDING
+				// instead of completing immediately with TRUE.
+				// That used to be tolerated by the
+				// `success && ...' branch below, but now falls
+				// through to the error path and instantly
+				// disconnects a freshly connected .out client
+				// (0-byte EOF). With an empty buffer there is
+				// nothing to write anyway; just wait until a
+				// reply is queued in outbuf_.
+				if (!pipe_[i].iobuf.empty())
+					success = WriteFile(pipe_[i].handle,
+							pipe_[i].iobuf.c_str(),
+							pipe_[i].iobuf.length(),
+							&status,
+							&pipe_[i].overlap);
+				else {
+					success = false;
+					SetLastError(ERROR_IO_PENDING);
+				}
 			}
 
 			if (success && !pipe_[i].iobuf.empty()
@@ -359,11 +376,24 @@ bool LyXComm::pipeServer()
 
 			error = GetLastError();
 
+			if (!success && error == ERROR_IO_PENDING) {
+				// The write operation is still pending. This
+				// covers the empty-buffer case above and mirrors
+				// the READING_STATE handling.
+				checkStopServer(100);
+				pipe_[i].pending_io = true;
+				continue;
+			}
+
 			if (success && (error == ERROR_IO_PENDING || error == NO_ERROR)) {
 				// The write operation is still pending.
 				// We get here when a reader is started
 				// well before a reply is ready, so delay
 				// a bit in order to not burden the cpu.
+				// (On Windows versions before the 2026-10-17
+				// updates a zero-length write completed
+				// immediately with TRUE; keep treating this
+				// as pending so old behavior is unchanged.)
 				checkStopServer(100);
 				pipe_[i].pending_io = true;
 				continue;
