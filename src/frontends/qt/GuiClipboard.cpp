@@ -42,6 +42,7 @@
 #include <QClipboard>
 #include <QDataStream>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
 #include <QString>
@@ -121,12 +122,45 @@ GuiClipboard::GuiClipboard()
 }
 
 
+namespace {
+
+// On Wayland the clipboard contents can be queried before the
+// dataChanged() signal has been processed (e.g. when a command is
+// dispatched via the LyX server pipe while the Wayland selection event
+// is still pending), so the format cache may be stale. On X11, Windows
+// and macOS the cache is reliable and we keep the old behavior.
+bool onWayland()
+{
+	static bool const wayland =
+		QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+	return wayland;
+}
+
+}
+
+
+bool GuiClipboard::hasLyXFormat() const
+{
+	if (cache_.hasFormat(lyxMimeType()))
+		return true;
+	if (onWayland()) {
+		// fall back to querying the live clipboard for the LyX format
+		QMimeData const * live = read_clipboard();
+		if (live && live->hasFormat(lyxMimeType())) {
+			cache_.update();
+			return true;
+		}
+	}
+	return false;
+}
+
+
 string const GuiClipboard::getAsLyX() const
 {
 	LYXERR(Debug::CLIPBOARD, "GuiClipboard::getAsLyX(): `");
 	// We don't convert encodings here since the encoding of the
 	// clipboard contents is specified in the data itself
-	if (cache_.hasFormat(lyxMimeType())) {
+	if (hasLyXFormat()) {
 		// data from ourself or some other LyX instance
 		QByteArray const ar = cache_.data(lyxMimeType());
 		string const s(ar.data(), ar.size());
@@ -457,13 +491,13 @@ bool GuiClipboard::hasTextContents(Clipboard::TextType type) const
 {
 	switch (type) {
 	case AnyTextType:
-		return cache_.hasFormat(lyxMimeType()) || cache_.hasText() ||
+		return hasLyXFormat() || cache_.hasText() ||
 		       cache_.hasHtml() || cache_.hasFormat(latexMimeType()) ||
 		       cache_.hasFormat(texMimeType());
 	case LyXOrPlainTextType:
-		return cache_.hasFormat(lyxMimeType()) || cache_.hasText();
+		return hasLyXFormat() || cache_.hasText();
 	case LyXTextType:
-		return cache_.hasFormat(lyxMimeType());
+		return hasLyXFormat();
 	case PlainTextType:
 		return cache_.hasText();
 	case HtmlTextType:
@@ -611,7 +645,9 @@ bool GuiClipboard::empty() const
 	// clipboard does not come from LyX.
 	if (!plaintext_clipboard_empty_)
 		return false;
-	return !has_text_contents_ && !has_graphics_contents_;
+	// Query the formats live instead of using the cached flags, so
+	// that a stale cache on Wayland cannot disable e.g. `paste'.
+	return !hasTextContents() && !has_graphics_contents_;
 }
 
 } // namespace frontend

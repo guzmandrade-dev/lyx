@@ -90,12 +90,21 @@ private Q_SLOTS:
 	void update();
 
 private:
+	/// Returns true if the clipboard currently offers the LyX mime
+	/// type. On Wayland the cache may be stale when this is called
+	/// from a command dispatched e.g. via the LyX server pipe (the
+	/// Wayland selection event and the pipe notification are
+	/// independent event sources), so the live clipboard is queried
+	/// as a fallback there. On other platforms the cache, which is
+	/// refreshed on every dataChanged() signal, is reliable.
+	bool hasLyXFormat() const;
+
 	bool plaintext_clipboard_empty_;
 	bool has_text_contents_;
 	bool has_graphics_contents_;
 	/// the cached mime data used to describe the information
 	/// that can be stored in the clipboard
-	CacheMimeData cache_;
+	mutable CacheMimeData cache_;
 	/// checksum for internal clipboard data (used on Mac)
 	std::uint32_t checksum;
 };
